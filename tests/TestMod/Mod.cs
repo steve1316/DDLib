@@ -11,19 +11,11 @@ public static class Mod
     /// <param name="mod">Our mod handle.</param>
     /// <returns>0 on success.</returns>
     [UnmanagedCallersOnly(EntryPoint = "ddlib_mod_init")]
-    public static int Init(nint host, nint mod)
+    public static int Init(nint host, nint mod) => DDLibMod.Start(host, mod, () =>
     {
-        try
-        {
-            if (!DDLibMod.Init(host, mod)) return 1;
-            DDLibMod.On(GameEventId.CampaignOpened, _ => DDLibMod.Log("campaign opened"));
-            DDLibMod.On(GameEventId.CampaignClosed, _ => DDLibMod.Log("campaign closed"));
-            DDLibMod.Log("test mod ready");
-            return 0;
-        }
-        catch
-        {
-            return 1;
-        }
-    }
+        DDLibMod.On(GameEventId.CampaignOpened, _ => DDLibMod.Log("campaign opened"));
+        DDLibMod.On(GameEventId.CampaignClosed, _ => DDLibMod.Log("campaign closed"));
+        DDLibMod.Log("test mod ready");
+        return true;
+    });
 }

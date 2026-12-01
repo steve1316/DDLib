@@ -1,4 +1,4 @@
-// DDLib mod SDK. Reference DDLib.Sdk from a NativeAOT mod project, then export `ddlib_mod_init` and call `DDLibMod.Init` from it.
+// DDLib mod SDK. Reference DDLib.Sdk from a NativeAOT mod project, then export `ddlib_mod_init` and return `DDLibMod.Start(host, mod, setup)` from it.
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -49,6 +49,38 @@ public static unsafe class DDLibMod
         return true;
     }
 
+    /// <summary>Connects to DDLib, then runs `setup`. If `setup` throws, the error is logged instead of crashing the game.</summary>
+    /// <param name="host">The `host` argument of `ddlib_mod_init`.</param>
+    /// <param name="mod">The `mod` argument of `ddlib_mod_init`.</param>
+    /// <param name="setup">Subscribes handlers and does any other setup. Returns false to fail.</param>
+    /// <returns>0 on success, or 1 on failure. Return it straight from `ddlib_mod_init`.</returns>
+    public static int Start(nint host, nint mod, Func<bool> setup)
+    {
+        try
+        {
+            return Init(host, mod) && setup() ? 0 : 1;
+        }
+        catch (Exception ex)
+        {
+            LogThrown("setup", ex);
+            return 1;
+        }
+    }
+
+    /// <summary>Logs an exception as an error. Never throws, so it is safe inside a catch.</summary>
+    /// <param name="what">What threw, for the log.</param>
+    /// <param name="ex">The exception.</param>
+    private static void LogThrown(string what, Exception ex)
+    {
+        try
+        {
+            Log($"{what} threw {ex.GetType().Name}: {ex.Message}", 2);
+        }
+        catch
+        {
+        }
+    }
+
     /// <summary>Writes a line to `ddlib.log`, tagged with this mod's name.</summary>
     /// <param name="msg">The message.</param>
     /// <param name="level">0 info, 1 warn, 2 error.</param>
@@ -87,13 +119,7 @@ public static unsafe class DDLibMod
         }
         catch (Exception ex)
         {
-            try
-            {
-                Log($"{(GameEventId)id} handler threw {ex.GetType().Name}: {ex.Message}", 2);
-            }
-            catch
-            {
-            }
+            LogThrown($"{(GameEventId)id} handler", ex);
         }
     }
 }

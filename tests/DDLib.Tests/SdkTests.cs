@@ -58,4 +58,19 @@ public sealed unsafe class SdkTests : IDisposable
         Assert.Contains("[sdkmod] ERROR", _log.Text);
         Assert.Contains("sdkboom", _log.Text);
     }
+
+    /// <summary>`Start` returns 0 when setup works, and 1 with a logged error when setup throws or the host is missing.</summary>
+    [Fact]
+    public void Sdk_Start_GuardsSetup()
+    {
+        var host = (nint)HostApi.Create(new EventBus(), () => 0);
+
+        Assert.Equal(0, DDLibMod.Start(host, ModRegistry.Add("startok"), () => true));
+        Assert.Equal(1, DDLibMod.Start(host, ModRegistry.Add("startfalse"), () => false));
+        Assert.Equal(1, DDLibMod.Start(0, ModRegistry.Add("startnohost"), () => true));
+        Assert.Equal(1, DDLibMod.Start(host, ModRegistry.Add("startboom"), () => throw new InvalidOperationException("setupboom")));
+
+        Assert.Contains("[startboom] ERROR", _log.Text);
+        Assert.Contains("setupboom", _log.Text);
+    }
 }
