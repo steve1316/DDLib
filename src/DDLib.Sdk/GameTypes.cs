@@ -107,3 +107,16 @@ public enum AppState
 /// <param name="From">State before the change.</param>
 /// <param name="To">State after the change.</param>
 public readonly record struct GameEvent(GameEventId Id, AppState From, AppState To);
+
+/// <summary>How a rule is stored in the game. These numbers are part of the mod ABI.</summary>
+public enum RuleType
+{
+    /// <summary>A 32-bit float.</summary>
+    Float = 0,
+
+    /// <summary>A 32-bit signed int.</summary>
+    Int = 1,
+
+    /// <summary>One byte, 0 or 1.</summary>
+    Bool = 2,
+}
