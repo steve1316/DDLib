@@ -232,5 +232,5 @@ public sealed unsafe class LiveGame(Func<AppState> state, CampaignTracker tracke
     public void Text(string text) => Schedule(SdlEvents.Text(_getWindowId(_window), text).Select((ev, i) => (i, ev)));
 
     /// <inheritdoc/>
-    public float? Rule(string name) => rules.Read(name);
+    public float? Rule(string name) => rules.TryGet(name, out var value) == ValueStatus.Ok ? (float)value : null;
 }

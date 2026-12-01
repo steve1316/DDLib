@@ -61,7 +61,7 @@ public static unsafe class Entry
     private static void StartDevPipe(GameImage img, CampaignTracker tracker)
     {
         var queue = new CommandQueue(TimeSpan.FromSeconds(5));
-        var live = new LiveGame(() => (AppState)StateHook.CurrentState, tracker, Rules.Create(img));
+        var live = new LiveGame(() => (AppState)StateHook.CurrentState, tracker, Rules.Create(img, new GameValues(), () => tracker.InCampaign));
         if (!SwapHook.Install(img, window =>
         {
             live.Tick(window);
