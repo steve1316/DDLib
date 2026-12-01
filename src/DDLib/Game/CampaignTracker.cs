@@ -9,6 +9,11 @@ public sealed class CampaignTracker
     /// <summary>True while a campaign is open.</summary>
     public bool InCampaign { get; private set; }
 
+    /// <summary>True if moving to this state will close the open campaign. Changes nothing.</summary>
+    /// <param name="to">The state the game is about to run.</param>
+    /// <returns>The answer.</returns>
+    public bool WillClose(AppState to) => InCampaign && to is AppState.UnloadCampaign or AppState.Restart or AppState.FeFlowStart;
+
     /// <summary>Records a state change and returns the events it causes, `StateChanged` first.</summary>
     /// <param name="to">The new state.</param>
     /// <returns>The events, or none if the state did not change.</returns>
@@ -23,7 +28,7 @@ public sealed class CampaignTracker
             InCampaign = true;
             events.Add(new(GameEventId.CampaignOpened, from, to));
         }
-        else if (InCampaign && to is AppState.UnloadCampaign or AppState.Restart or AppState.FeFlowStart)
+        else if (WillClose(to))
         {
             InCampaign = false;
             events.Add(new(GameEventId.CampaignClosed, from, to));

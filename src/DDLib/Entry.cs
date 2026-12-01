@@ -39,7 +39,8 @@ public static unsafe class Entry
             var bus = new EventBus();
             var img = GameImage.Current();
             var tracker = new CampaignTracker();
-            if (img.IsKnownBuild) StateHook.Install(img, tracker, bus);
+            var api = img.IsKnownBuild ? CreateApi(img, tracker) : null;
+            if (api != null) StateHook.Install(img, tracker, bus, api.BeforeUpdate);
             else Log.Warn($"unknown game build 0x{img.Timestamp:X8}, hooks are off");
 
             var host = HostApi.Create(bus, () => StateHook.CurrentState);
@@ -47,7 +48,7 @@ public static unsafe class Entry
             var loaded = ModLoader.LoadAll(mods, host, bus);
             Log.Info($"{loaded} of {mods.Count} mods loaded");
 
-            if (img.IsKnownBuild && File.Exists(Path.Combine(gameRoot, "ddlib.dev"))) StartDevPipe(img, tracker);
+            if (img.IsKnownBuild && File.Exists(Path.Combine(gameRoot, "ddlib.dev"))) StartDevPipe(img, tracker, api!);
         }
         catch (Exception ex)
         {
@@ -55,13 +56,28 @@ public static unsafe class Entry
         }
     }
 
+    /// <summary>Makes the game API: rules, items and the roster hook, sharing one value store. Sets `GameApi.Current`.</summary>
+    /// <param name="img">The game image. It must be the known build.</param>
+    /// <param name="tracker">Campaign tracker the state hook feeds.</param>
+    /// <returns>The API.</returns>
+    private static GameApi CreateApi(GameImage img, CampaignTracker tracker)
+    {
+        var values = new GameValues();
+        var roster = new RosterSlots();
+        RosterHook.Install(img, roster);
+        var api = new GameApi(Rules.Create(img, values, () => tracker.InCampaign), Items.Create(img, values, () => tracker.InCampaign), roster, values, Environment.CurrentManagedThreadId, () => tracker.InCampaign);
+        GameApi.Current = api;
+        return api;
+    }
+
     /// <summary>Starts the dev pipe the MCP server talks to. Its requests run on the game thread each frame, through the swap hook.</summary>
     /// <param name="img">The game image. It must be the known build.</param>
     /// <param name="tracker">Campaign tracker the state hook feeds.</param>
-    private static void StartDevPipe(GameImage img, CampaignTracker tracker)
+    /// <param name="api">The game API.</param>
+    private static void StartDevPipe(GameImage img, CampaignTracker tracker, GameApi api)
     {
         var queue = new CommandQueue(TimeSpan.FromSeconds(5));
-        var live = new LiveGame(() => (AppState)StateHook.CurrentState, tracker, Rules.Create(img, new GameValues(), () => tracker.InCampaign));
+        var live = new LiveGame(() => (AppState)StateHook.CurrentState, tracker, api.Rules);
         if (!SwapHook.Install(img, window =>
         {
             live.Tick(window);
