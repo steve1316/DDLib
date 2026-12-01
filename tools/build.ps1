@@ -50,6 +50,8 @@ try {
     Invoke-Step 'winmm exports' 'check.log' { python tools\check_winmm.py build\winmm.dll }
     Invoke-Step 'ddlib' 'ddlib.log' { dotnet publish src\DDLib -c Release -r win-x64 -o build\ddlib }
     Invoke-Step 'test mod' 'testmod.log' { dotnet publish tests\TestMod -c Release -r win-x64 -o build\testmod }
+    # The MCP server, started from .mcp.json. Its exe is locked while an MCP client runs it, so restart the server there after a rebuild.
+    Invoke-Step 'mcp server' 'mcp.log' { dotnet publish src\DDLib.Mcp -c Release -r win-x64 --self-contained false -o build\mcp }
 }
 finally {
     Pop-Location
@@ -63,6 +65,8 @@ if ($Deploy) {
     $modDir = Join-Path $GameDir 'mods\ddlib_testmod\ddlib'
     New-Item -ItemType Directory -Force $modDir | Out-Null
     Copy-Item (Join-Path $Build 'testmod\ddlib_testmod.dll') $modDir
+    # The dev flag file turns on ddlib's dev pipe, which the MCP server talks to. Release installs never have it.
+    New-Item -ItemType File -Force (Join-Path $GameDir 'ddlib.dev') | Out-Null
 }
 
 # Start the game from its root folder. SteamAppId lets it run without going through the Steam client.
