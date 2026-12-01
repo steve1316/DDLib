@@ -56,6 +56,20 @@ public sealed class StateHookTests : IDisposable
         Assert.Single(_log.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries), l => l.Contains("unknown state"));
     }
 
+    /// <summary>The detour passes the same state every frame. Only the first one raises events.</summary>
+    [Fact]
+    public void Handle_SameStateEveryFrame_RaisesOnce()
+    {
+        var got = new List<GameEvent>();
+        var handler = new StateHandler(new CampaignTracker(), Recording(got));
+
+        handler.Handle((int)AppState.TownVisitUpdate);
+        handler.Handle((int)AppState.TownVisitUpdate);
+
+        Assert.Single(got);
+        Assert.Single(_log.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries), l => l.Contains("state None -> TownVisitUpdate"));
+    }
+
     /// <summary>`CurrentState` is -1 before the hook is installed.</summary>
     [Fact]
     public void CurrentState_MinusOneBeforeInstall()
