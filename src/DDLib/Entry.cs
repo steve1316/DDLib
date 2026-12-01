@@ -43,7 +43,7 @@ public static unsafe class Entry
             if (api != null) StateHook.Install(img, tracker, bus, api.BeforeUpdate);
             else Log.Warn($"unknown game build 0x{img.Timestamp:X8}, hooks are off");
 
-            var host = HostApi.Create(bus, () => StateHook.CurrentState);
+            var host = HostApi.Create(bus, () => StateHook.CurrentState, api);
             var mods = ModDiscovery.Find(gameRoot, ModDiscovery.WorkshopDir(gameRoot));
             var loaded = ModLoader.LoadAll(mods, host, bus);
             Log.Info($"{loaded} of {mods.Count} mods loaded");
