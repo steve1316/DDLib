@@ -19,4 +19,16 @@ public static class Addresses
 
     /// <summary>RVA of the current app state `int`. The state update loads it at +0x3b.</summary>
     public const int CurrentStateRva = 0x2a6e664;
+
+    /// <summary>RVA of the `_Rules` object. It is the object itself, not a pointer to it. The game fills it when a campaign loads.</summary>
+    public const int RulesRva = 0x2add250;
+
+    /// <summary>RVA of the code that stores `time_scale_combat` into `_Rules`.</summary>
+    public const int RuleStoreRva = 0x4f8b2a;
+
+    /// <summary>`cvtsd2ss xmm1, xmm0` then `movss [rip+0x25e4e76], xmm1`. The store target is `RulesRva` + 0x75c, so these bytes pin both.</summary>
+    public static ReadOnlySpan<byte> RuleStoreBytes => [0xF2, 0x0F, 0x5A, 0xC8, 0xF3, 0x0F, 0x11, 0x0D, 0x76, 0x4E, 0x5E, 0x02];
+
+    /// <summary>Offsets of the rules DDLib can read, inside `_Rules`. Each is a `float`.</summary>
+    public static IReadOnlyDictionary<string, int> RuleOffsets { get; } = new Dictionary<string, int> { ["time_scale_combat"] = 0x75c };
 }
