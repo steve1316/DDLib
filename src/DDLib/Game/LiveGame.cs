@@ -7,8 +7,9 @@ namespace DDLib.Game;
 /// <summary>The real game, for dev commands. Every member runs on the game thread.</summary>
 /// <param name="state">Current app state.</param>
 /// <param name="tracker">Campaign tracker, for the campaign flag.</param>
-/// <param name="rules">Rules reader.</param>
-public sealed unsafe class LiveGame(Func<AppState> state, CampaignTracker tracker, Rules rules) : IGameControl
+/// <param name="api">The game API.</param>
+/// <param name="mod">Mod handle the dev pipe writes as.</param>
+public sealed unsafe class LiveGame(Func<AppState> state, CampaignTracker tracker, GameApi api, nint mod) : IGameControl
 {
     /// <summary>`GL_PACK_ALIGNMENT`.</summary>
     private const int GlPackAlignment = 0x0D05;
@@ -232,5 +233,35 @@ public sealed unsafe class LiveGame(Func<AppState> state, CampaignTracker tracke
     public void Text(string text) => Schedule(SdlEvents.Text(_getWindowId(_window), text).Select((ev, i) => (i, ev)));
 
     /// <inheritdoc/>
-    public float? Rule(string name) => rules.Read(name);
+    public IReadOnlyList<string> RuleKeys { get; } = [.. api.Rules.Keys.Select(k => k.Key)];
+
+    /// <inheritdoc/>
+    public (uint Game, uint Result)? Roster => RosterHook.On ? (RosterHook.LastGame, RosterHook.LastResult) : null;
+
+    /// <inheritdoc/>
+    public ValueStatus GetRule(string name, out double value) => api.Rules.TryGet(name, out value);
+
+    /// <inheritdoc/>
+    public ValueStatus SetRule(string name, double value) => api.Rules.Set(mod, name, value);
+
+    /// <inheritdoc/>
+    public ValueStatus ResetRule(string name) => api.Rules.Reset(name);
+
+    /// <inheritdoc/>
+    public ValueStatus GetItem(string type, string id, out int limit) => api.Items.TryGet(type, id, out limit);
+
+    /// <inheritdoc/>
+    public ValueStatus SetItem(string type, string id, int limit) => api.Items.Set(mod, type, id, limit);
+
+    /// <inheritdoc/>
+    public ValueStatus ResetItem(string type, string id) => api.Items.Reset(type, id);
+
+    /// <inheritdoc/>
+    public IReadOnlyList<(string Type, string Id, int Limit)> Items() => api.Items.List();
+
+    /// <inheritdoc/>
+    public ValueStatus SetRosterBonus(int bonus)
+    {
+        return api.SetRosterBonus(mod, bonus);
+    }
 }

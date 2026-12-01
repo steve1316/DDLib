@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Globalization;
+using System.Text.Json;
 using DDLib.DevProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -7,9 +9,13 @@ namespace DDLib.Mcp;
 
 /// <summary>The MCP tools that drive the game. One instance serves every call, so it remembers the last screenshot's scale.</summary>
 /// <param name="host">The game.</param>
+/// <param name="saveDir">Folder for the `rules.json` and `items.json` dumps. Defaults to the server's own folder, `build/mcp`.</param>
 [McpServerToolType]
-public sealed class GameTools(IGameHost host)
+public sealed class GameTools(IGameHost host, string? saveDir = null)
 {
+    /// <summary>Folder for the JSON dumps.</summary>
+    private readonly string _saveDir = saveDir ?? AppContext.BaseDirectory;
+
     /// <summary>How long a dev request may take. The game side gives up after 5 s.</summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
@@ -74,14 +80,55 @@ public sealed class GameTools(IGameHost host)
         return Reply(res, $"state {r?.State}, inCampaign {r?.InCampaign}, frame {r?.Width}x{r?.Height}");
     }
 
-    /// <summary>Reads one rule from the loaded campaign's rules.</summary>
+    /// <summary>Reads, writes or resets one rule.</summary>
     /// <param name="name">The rule's name.</param>
-    /// <returns>The value.</returns>
-    [McpServerTool(Name = "game_rule"), Description("Read one rule value, such as time_scale_combat. Needs a loaded campaign.")]
-    public async Task<string> Rule([Description("The rule name.")] string name)
+    /// <param name="value">New value, or null to only read.</param>
+    /// <param name="reset">Put the game's value back.</param>
+    /// <returns>The value after the change.</returns>
+    [McpServerTool(Name = "game_rule"), Description("Read one rule, such as time_scale_combat. Give value to write it, or reset=true to put the game's value back. Needs a loaded campaign.")]
+    public async Task<string> Rule(
+        [Description("The rule name.")] string name, [Description("New value. Ints round, bools take 0 or 1.")] double? value = null, [Description("Put the game's value back.")] bool reset = false)
     {
-        var res = await Ask(new DevRequest(0, "rule", Name: name)).ConfigureAwait(false);
-        return Reply(res, $"{name} = {res.Result?.Value}");
+        var res = await Ask(new DevRequest(0, "rule", Name: name, Value: value, Reset: reset ? true : null)).ConfigureAwait(false);
+        return Reply(res, $"{name} = {Num(res.Result?.Value)}");
+    }
+
+    /// <summary>Reads every rule and saves them to `rules.json`.</summary>
+    /// <param name="filter">Text a key must contain to be shown.</param>
+    /// <returns>The matching rules and where the full list was saved.</returns>
+    [McpServerTool(Name = "game_rules"), Description("Read every rule. Shows the keys containing filter, and saves all of them to rules.json. Needs a loaded campaign.")]
+    public async Task<string> Rules([Description("Show only keys containing this text.")] string? filter = null) =>
+        await Dump("rules", "rules.json", filter).ConfigureAwait(false);
+
+    /// <summary>Reads, writes or resets one item's base stack limit.</summary>
+    /// <param name="type">Item type.</param>
+    /// <param name="id">Item id, or empty.</param>
+    /// <param name="limit">New limit, or null to only read.</param>
+    /// <param name="reset">Put the game's limit back.</param>
+    /// <returns>The limit after the change.</returns>
+    [McpServerTool(Name = "game_item"), Description("Read an item's base stack limit, like type provision or type supply id shovel. Give limit to write it, or reset=true. Needs a loaded campaign.")]
+    public async Task<string> Item(
+        [Description("Item type.")] string type, [Description("Item id, empty for none.")] string id = "", [Description("New limit, 1 to 1000000.")] int? limit = null,
+        [Description("Put the game's limit back.")] bool reset = false)
+    {
+        var res = await Ask(new DevRequest(0, "item", Value: limit, ItemType: type, ItemId: id, Reset: reset ? true : null)).ConfigureAwait(false);
+        return Reply(res, $"{res.Result?.Name} limit = {Num(res.Result?.Value)}");
+    }
+
+    /// <summary>Reads every stackable item and saves them to `items.json`.</summary>
+    /// <returns>The items and where they were saved.</returns>
+    [McpServerTool(Name = "game_items"), Description("Read every stackable item's base stack limit and save them to items.json. Needs a loaded campaign.")]
+    public async Task<string> Items() => await Dump("items", "items.json", null).ConfigureAwait(false);
+
+    /// <summary>Reads the roster caps, and sets the dev bonus when given.</summary>
+    /// <param name="bonus">Slots to add, or null to only read.</param>
+    /// <returns>The game's cap and DDLib's cap.</returns>
+    [McpServerTool(Name = "game_roster"), Description("Read the roster cap: the game's own and the one DDLib gives it. Give bonus to add slots as the dev mod (needs a loaded campaign).")]
+    public async Task<string> Roster([Description("Slots to add. 0 clears it.")] int? bonus = null)
+    {
+        var res = await Ask(new DevRequest(0, "roster", Value: bonus)).ConfigureAwait(false);
+        var r = res.Result;
+        return Reply(res, r?.RosterGame is null ? "roster hook is off" : $"roster cap: game {r.RosterGame}, DDLib {r.RosterResult}");
     }
 
     /// <summary>Reads the end of ddlib's log.</summary>
@@ -147,6 +194,34 @@ public sealed class GameTools(IGameHost host)
         await host.Close().ConfigureAwait(false);
         return (false, "closed");
     }
+
+    /// <summary>Runs a command that returns `Values`, saves them all as JSON, and shows the ones that match.</summary>
+    /// <param name="cmd">`rules` or `items`.</param>
+    /// <param name="file">File name in the save folder.</param>
+    /// <param name="filter">Text a key must contain to be shown, or null for all.</param>
+    /// <returns>The shown lines and the saved path.</returns>
+    private async Task<string> Dump(string cmd, string file, string? filter)
+    {
+        var res = await Ask(new DevRequest(0, cmd)).ConfigureAwait(false);
+        if (!res.Ok || res.Result?.Values is not { } values) return Reply(res, "no values");
+        var sorted = values.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
+        var path = Path.Combine(_saveDir, file);
+        Directory.CreateDirectory(_saveDir);
+        await using (var stream = File.Create(path))
+        await using (var json = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
+        {
+            json.WriteStartObject();
+            foreach (var (key, value) in sorted) json.WriteNumber(key, value);
+            json.WriteEndObject();
+        }
+        var shown = sorted.Where(kv => filter == null || kv.Key.Contains(filter, StringComparison.OrdinalIgnoreCase)).Select(kv => $"{kv.Key} = {Num(kv.Value)}").ToList();
+        return $"{string.Join("\n", shown)}\n{shown.Count} of {sorted.Count} shown. All saved to {path}";
+    }
+
+    /// <summary>Formats a number the same way on every machine.</summary>
+    /// <param name="v">The number.</param>
+    /// <returns>Its text.</returns>
+    private static string Num(double? v) => v?.ToString(CultureInfo.InvariantCulture) ?? "?";
 
     /// <summary>Sends one request with the usual timeout.</summary>
     /// <param name="req">The request.</param>

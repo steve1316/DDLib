@@ -107,3 +107,38 @@ public enum AppState
 /// <param name="From">State before the change.</param>
 /// <param name="To">State after the change.</param>
 public readonly record struct GameEvent(GameEventId Id, AppState From, AppState To);
+
+/// <summary>How a rule is stored in the game. These numbers are part of the mod ABI.</summary>
+public enum RuleType
+{
+    /// <summary>A 32-bit float.</summary>
+    Float = 0,
+
+    /// <summary>A 32-bit signed int.</summary>
+    Int = 1,
+
+    /// <summary>One byte, 0 or 1.</summary>
+    Bool = 2,
+}
+
+/// <summary>Result of a game value call. These numbers are part of the mod ABI.</summary>
+public enum ValueStatus
+{
+    /// <summary>It worked.</summary>
+    Ok = 0,
+
+    /// <summary>No such rule, item or mod.</summary>
+    Unknown = -1,
+
+    /// <summary>The feature is off: unknown build, changed game code, or a host too old for the call.</summary>
+    Off = -2,
+
+    /// <summary>No campaign is loaded, so the game has not filled the value yet.</summary>
+    NoCampaign = -3,
+
+    /// <summary>The value is out of range for its type.</summary>
+    BadValue = -4,
+
+    /// <summary>Called from a thread other than the game's. Nothing changed.</summary>
+    WrongThread = -5,
+}

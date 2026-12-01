@@ -76,4 +76,42 @@ public sealed class StateHookTests : IDisposable
     {
         Assert.Equal(-1, StateHook.CurrentState);
     }
+
+    /// <summary>The update callback is told about a close once, before the game's update for the closing state and before any close event.</summary>
+    [Fact]
+    public void BeforeUpdate_ClosingState_ToldOnce()
+    {
+        var order = new List<string>();
+        var bus = new EventBus();
+        bus.Subscribe(ModRegistry.Add("closer2"), GameEventId.CampaignClosed, _ => order.Add("closed"));
+        var handler = new StateHandler(new CampaignTracker(), bus, beforeUpdate: closing => { if (closing) order.Add("before"); });
+
+        handler.BeforeUpdate((int)AppState.TownVisitStart);
+        handler.Handle((int)AppState.TownVisitStart);
+        handler.BeforeUpdate((int)AppState.TownVisitUpdate);
+        handler.Handle((int)AppState.TownVisitUpdate);
+        Assert.Empty(order);
+
+        handler.BeforeUpdate((int)AppState.UnloadCampaign);
+        Assert.Equal(["before"], order);
+        handler.Handle((int)AppState.UnloadCampaign);
+        handler.BeforeUpdate((int)AppState.UnloadCampaign);
+        handler.BeforeUpdate((int)AppState.FeFlowStart);
+        Assert.Equal(["before", "closed"], order);
+    }
+
+    /// <summary>With no campaign open, or for a state outside the known range, the update callback is never told about a close.</summary>
+    [Fact]
+    public void BeforeUpdate_NoCampaignOrBadState_DoesNothing()
+    {
+        var calls = 0;
+        var handler = new StateHandler(new CampaignTracker(), new EventBus(), beforeUpdate: closing => calls += closing ? 1 : 0);
+
+        handler.BeforeUpdate((int)AppState.FeFlowStart);
+        handler.Handle((int)AppState.RaidStart);
+        handler.BeforeUpdate(99);
+        handler.BeforeUpdate(-1);
+
+        Assert.Equal(0, calls);
+    }
 }

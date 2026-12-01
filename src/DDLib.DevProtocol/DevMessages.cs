@@ -6,14 +6,20 @@ namespace DDLib.DevProtocol;
 
 /// <summary>A request from the MCP server. Only the fields its command needs are set.</summary>
 /// <param name="Id">Request id. The response carries the same id.</param>
-/// <param name="Cmd">Command: `state`, `screenshot`, `click`, `key`, `text` or `rule`.</param>
+/// <param name="Cmd">Command: `state`, `screenshot`, `click`, `key`, `text`, `rule`, `rules`, `item`, `items` or `roster`.</param>
 /// <param name="X">Click x in frame pixels.</param>
 /// <param name="Y">Click y in frame pixels.</param>
 /// <param name="Button">Mouse button: `left` or `right`.</param>
 /// <param name="Name">Key name or rule name.</param>
 /// <param name="Text">Text to type.</param>
 /// <param name="Scale">Screenshot scale divisor: 1 or 2.</param>
-public sealed record DevRequest(int Id, string Cmd, int? X = null, int? Y = null, string? Button = null, string? Name = null, string? Text = null, int? Scale = null);
+/// <param name="Value">New rule value, item limit or roster bonus.</param>
+/// <param name="ItemType">Item type, like `supply`.</param>
+/// <param name="ItemId">Item id, like `shovel`. Null means empty.</param>
+/// <param name="Reset">True to put the game's value back.</param>
+public sealed record DevRequest(
+    int Id, string Cmd, int? X = null, int? Y = null, string? Button = null, string? Name = null, string? Text = null, int? Scale = null,
+    double? Value = null, string? ItemType = null, string? ItemId = null, bool? Reset = null);
 
 /// <summary>What a command returns. Only the fields its command fills are set.</summary>
 /// <param name="State">App state name.</param>
@@ -21,9 +27,14 @@ public sealed record DevRequest(int Id, string Cmd, int? X = null, int? Y = null
 /// <param name="Width">Frame or image width in pixels.</param>
 /// <param name="Height">Frame or image height in pixels.</param>
 /// <param name="Path">Screenshot file path.</param>
-/// <param name="Name">Rule name.</param>
-/// <param name="Value">Rule value.</param>
-public sealed record DevResult(string? State = null, bool? InCampaign = null, int? Width = null, int? Height = null, string? Path = null, string? Name = null, double? Value = null);
+/// <param name="Name">Rule name, or item `type/id`.</param>
+/// <param name="Value">Rule value or item limit.</param>
+/// <param name="Values">Every rule or item, by name.</param>
+/// <param name="RosterGame">The game's own roster cap from the last time it asked.</param>
+/// <param name="RosterResult">The roster cap DDLib gave the game.</param>
+public sealed record DevResult(
+    string? State = null, bool? InCampaign = null, int? Width = null, int? Height = null, string? Path = null, string? Name = null, double? Value = null,
+    Dictionary<string, double>? Values = null, uint? RosterGame = null, uint? RosterResult = null);
 
 /// <summary>The answer to one request.</summary>
 /// <param name="Id">The request's id.</param>
@@ -36,6 +47,7 @@ public sealed record DevResponse(int Id, bool Ok, string? Error = null, DevResul
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(DevRequest))]
 [JsonSerializable(typeof(DevResponse))]
+[JsonSerializable(typeof(Dictionary<string, double>))]
 internal sealed partial class DevJsonContext : JsonSerializerContext;
 
 /// <summary>Reads and writes dev messages as single JSON lines.</summary>

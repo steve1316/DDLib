@@ -7,7 +7,8 @@ namespace DDLib.Game;
 /// <summary>Turns a new state from the game into tracker events on the bus.</summary>
 /// <param name="tracker">Campaign tracker.</param>
 /// <param name="bus">Bus to raise events on.</param>
-public sealed class StateHandler(CampaignTracker tracker, EventBus bus)
+/// <param name="beforeUpdate">Runs on the game thread before each update. Its argument is true when that update closes the campaign, while the data is still loaded.</param>
+public sealed class StateHandler(CampaignTracker tracker, EventBus bus, Action<bool>? beforeUpdate = null)
 {
     /// <summary>True once an unknown state was logged.</summary>
     private bool _warned;
@@ -15,11 +16,20 @@ public sealed class StateHandler(CampaignTracker tracker, EventBus bus)
     /// <summary>The tracker this handler feeds.</summary>
     public CampaignTracker Tracker => tracker;
 
+    /// <summary>True for a state in the known range, 0-27.</summary>
+    /// <param name="state">The raw state.</param>
+    /// <returns>The answer.</returns>
+    private static bool IsKnown(int state) => state is >= 0 and <= (int)AppState.PlayPostRaidVideo;
+
+    /// <summary>Runs before the game's update for a state. Tells `beforeUpdate` whether that state will close the campaign.</summary>
+    /// <param name="state">The state the game is about to run.</param>
+    public void BeforeUpdate(int state) => beforeUpdate?.Invoke(IsKnown(state) && tracker.WillClose((AppState)state));
+
     /// <summary>Handles the game's current state. A repeat of the last state does nothing, and a state outside 0-27 is logged once and ignored.</summary>
     /// <param name="state">The game's current state.</param>
     public void Handle(int state)
     {
-        if (state is < 0 or > (int)AppState.PlayPostRaidVideo)
+        if (!IsKnown(state))
         {
             if (!_warned) Log.Warn($"ignoring unknown state {state}");
             _warned = true;
@@ -54,11 +64,12 @@ public static unsafe class StateHook
     /// <param name="img">The game image. It must be the known build.</param>
     /// <param name="tracker">Campaign tracker.</param>
     /// <param name="bus">Bus to raise events on.</param>
+    /// <param name="beforeUpdate">Runs before each update, told whether it closes the campaign.</param>
     /// <returns>True if the hook is on.</returns>
-    public static bool Install(GameImage img, CampaignTracker tracker, EventBus bus)
+    public static bool Install(GameImage img, CampaignTracker tracker, EventBus bus, Action<bool>? beforeUpdate = null)
     {
         if (s_handler != null) return true;
-        s_handler = new StateHandler(tracker, bus);
+        s_handler = new StateHandler(tracker, bus, beforeUpdate);
         s_current = (int*)(img.Base + Addresses.CurrentStateRva);
         var orig = Detour.Install(img.Base + Addresses.StateUpdateRva, Addresses.StateUpdateBytes, (nint)(delegate* unmanaged<void>)&StateUpdateDetour, out var error);
         if (orig == 0)
@@ -73,20 +84,23 @@ public static unsafe class StateHook
         return true;
     }
 
-    /// <summary>Runs in place of the state update. Reads the state the update is about to enter, calls the original, then handles that state.</summary>
+    /// <summary>Runs in place of the state update. Reads the state the update is about to enter, restores values if it closes the campaign, calls the original, then handles that state.</summary>
     [UnmanagedCallersOnly]
     private static void StateUpdateDetour()
     {
         var current = *s_current;
 
-        // The jump is written just before `s_orig` is set, so the game thread may get here first.
-        var orig = Volatile.Read(ref s_orig);
-        while (orig == 0)
+        // The original frees the campaign's data on a closing state, so the restore must run first.
+        try
         {
-            Thread.SpinWait(20);
-            orig = Volatile.Read(ref s_orig);
+            s_handler?.BeforeUpdate(current);
         }
-        ((delegate* unmanaged<void>)orig)();
+        catch (Exception ex)
+        {
+            Log.Error($"before update threw {ex.GetType().Name}: {ex.Message}");
+        }
+
+        ((delegate* unmanaged<void>)Detour.WaitForOriginal(ref s_orig))();
 
         try
         {

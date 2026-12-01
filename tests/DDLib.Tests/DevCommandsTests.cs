@@ -54,10 +54,88 @@ public sealed class DevCommandsTests
         /// <param name="text">The text.</param>
         public void Text(string text) => Sent.Add($"text {text}");
 
-        /// <summary>Knows one rule.</summary>
+        /// <summary>Rule values. Starts with `time_scale_combat` 1.5 and `quirks_max` 5.</summary>
+        private readonly Dictionary<string, double> _rules = new() { ["time_scale_combat"] = 1.5, ["quirks_max"] = 5 };
+
+        /// <summary>Rule keys, sorted.</summary>
+        public IReadOnlyList<string> RuleKeys => [.. _rules.Keys.Order(StringComparer.Ordinal)];
+
+        /// <summary>Roster caps to report.</summary>
+        public (uint Game, uint Result)? Roster { get; set; } = (10, 12);
+
+        /// <summary>Reads a rule.</summary>
         /// <param name="name">Rule name.</param>
-        /// <returns>1.5 for `time_scale_combat`, else null.</returns>
-        public float? Rule(string name) => name == "time_scale_combat" ? 1.5f : null;
+        /// <param name="value">The value.</param>
+        /// <returns>`Ok` or `Unknown`.</returns>
+        public ValueStatus GetRule(string name, out double value) => _rules.TryGetValue(name, out value) ? ValueStatus.Ok : ValueStatus.Unknown;
+
+        /// <summary>Records and stores a rule.</summary>
+        /// <param name="name">Rule name.</param>
+        /// <param name="value">New value.</param>
+        /// <returns>`Ok` or `Unknown`.</returns>
+        public ValueStatus SetRule(string name, double value)
+        {
+            if (!_rules.ContainsKey(name)) return ValueStatus.Unknown;
+            Sent.Add($"setrule {name} {value}");
+            _rules[name] = value;
+            return ValueStatus.Ok;
+        }
+
+        /// <summary>Records a reset and puts 1.5 back.</summary>
+        /// <param name="name">Rule name.</param>
+        /// <returns>`Ok` or `Unknown`.</returns>
+        public ValueStatus ResetRule(string name)
+        {
+            if (!_rules.ContainsKey(name)) return ValueStatus.Unknown;
+            Sent.Add($"resetrule {name}");
+            _rules[name] = 1.5;
+            return ValueStatus.Ok;
+        }
+
+        /// <summary>Knows provision at 12.</summary>
+        /// <param name="type">Item type.</param>
+        /// <param name="id">Item id.</param>
+        /// <param name="limit">The limit.</param>
+        /// <returns>`Ok` or `Unknown`.</returns>
+        public ValueStatus GetItem(string type, string id, out int limit)
+        {
+            limit = 12;
+            return type == "provision" && id == "" ? ValueStatus.Ok : ValueStatus.Unknown;
+        }
+
+        /// <summary>Records an item write.</summary>
+        /// <param name="type">Item type.</param>
+        /// <param name="id">Item id.</param>
+        /// <param name="limit">New limit.</param>
+        /// <returns>`Ok`.</returns>
+        public ValueStatus SetItem(string type, string id, int limit)
+        {
+            Sent.Add($"setitem {type}/{id} {limit}");
+            return ValueStatus.Ok;
+        }
+
+        /// <summary>Records an item reset.</summary>
+        /// <param name="type">Item type.</param>
+        /// <param name="id">Item id.</param>
+        /// <returns>`Ok`.</returns>
+        public ValueStatus ResetItem(string type, string id)
+        {
+            Sent.Add($"resetitem {type}/{id}");
+            return ValueStatus.Ok;
+        }
+
+        /// <summary>Two items.</summary>
+        /// <returns>provision 12 and supply/shovel 4.</returns>
+        public IReadOnlyList<(string Type, string Id, int Limit)> Items() => [("provision", "", 12), ("supply", "shovel", 4)];
+
+        /// <summary>Records a roster bonus.</summary>
+        /// <param name="bonus">The bonus.</param>
+        /// <returns>`Ok`.</returns>
+        public ValueStatus SetRosterBonus(int bonus)
+        {
+            Sent.Add($"bonus {bonus}");
+            return ValueStatus.Ok;
+        }
     }
 
     /// <summary>Runs a request that must fail, and checks the game got no input.</summary>
@@ -81,7 +159,7 @@ public sealed class DevCommandsTests
         var res = DevCommands.Run(new DevRequest(1, "state"), new FakeGame());
 
         Assert.True(res.Ok);
-        Assert.Equal(new DevResult(State: "TownVisitUpdate", InCampaign: true, Width: 2560, Height: 1440), res.Result);
+        Assert.Equal(new DevResult(State: "TownVisitUpdate", InCampaign: true, Width: 2560, Height: 1440, RosterGame: 10, RosterResult: 12), res.Result);
     }
 
     /// <summary>A click outside the frame is refused.</summary>
@@ -160,5 +238,88 @@ public sealed class DevCommandsTests
     public void UnknownCommand_Errors()
     {
         Assert.Equal("unknown command jump", Fails(new DevRequest(1, "jump")));
+    }
+
+    /// <summary>A rule with a value is written, then read back.</summary>
+    [Fact]
+    public void Rule_Set_PassesValue()
+    {
+        var game = new FakeGame();
+        var res = DevCommands.Run(new DevRequest(1, "rule", Name: "time_scale_combat", Value: 2), game);
+
+        Assert.True(res.Ok);
+        Assert.Equal(["setrule time_scale_combat 2"], game.Sent);
+        Assert.Equal(2, res.Result!.Value);
+    }
+
+    /// <summary>A rule with reset puts the game's value back and reads it.</summary>
+    [Fact]
+    public void Rule_Reset()
+    {
+        var game = new FakeGame();
+        var res = DevCommands.Run(new DevRequest(1, "rule", Name: "quirks_max", Reset: true), game);
+
+        Assert.True(res.Ok);
+        Assert.Equal(["resetrule quirks_max"], game.Sent);
+        Assert.Equal(1.5, res.Result!.Value);
+    }
+
+    /// <summary>`rules` returns every key with its value.</summary>
+    [Fact]
+    public void Rules_ReturnsAll()
+    {
+        var res = DevCommands.Run(new DevRequest(1, "rules"), new FakeGame());
+
+        Assert.True(res.Ok);
+        Assert.Equal(new Dictionary<string, double> { ["quirks_max"] = 5, ["time_scale_combat"] = 1.5 }, res.Result!.Values);
+    }
+
+    /// <summary>Items cannot be read or written before a campaign loads.</summary>
+    [Fact]
+    public void Item_NoCampaign_Fails()
+    {
+        Assert.Contains("no campaign", Fails(new DevRequest(1, "item", ItemType: "provision", Value: 24), new FakeGame { InCampaign = false }));
+        Assert.Contains("no campaign", Fails(new DevRequest(2, "items"), new FakeGame { InCampaign = false }));
+    }
+
+    /// <summary>An item limit must be a whole number, and the item needs a type.</summary>
+    [Fact]
+    public void Item_BadArgs_Fail()
+    {
+        Assert.Contains("whole number", Fails(new DevRequest(1, "item", ItemType: "provision", Value: 2.5)));
+        Assert.Contains("type", Fails(new DevRequest(2, "item")));
+    }
+
+    /// <summary>An item limit is written with an empty id by default, then read back.</summary>
+    [Fact]
+    public void Item_Set_WritesAndReads()
+    {
+        var game = new FakeGame();
+        var res = DevCommands.Run(new DevRequest(1, "item", ItemType: "provision", Value: 24), game);
+
+        Assert.True(res.Ok);
+        Assert.Equal(["setitem provision/ 24"], game.Sent);
+        Assert.Equal("provision/", res.Result!.Name);
+    }
+
+    /// <summary>`items` returns every item keyed `type/id`.</summary>
+    [Fact]
+    public void Items_ReturnsAll()
+    {
+        var res = DevCommands.Run(new DevRequest(1, "items"), new FakeGame());
+
+        Assert.Equal(new Dictionary<string, double> { ["provision/"] = 12, ["supply/shovel"] = 4 }, res.Result!.Values);
+    }
+
+    /// <summary>`roster` with a value sets the dev bonus, and always returns both caps.</summary>
+    [Fact]
+    public void Roster_SetsBonus()
+    {
+        var game = new FakeGame();
+        var res = DevCommands.Run(new DevRequest(1, "roster", Value: 2), game);
+
+        Assert.True(res.Ok);
+        Assert.Equal(["bonus 2"], game.Sent);
+        Assert.Equal((10u, 12u), (res.Result!.RosterGame, res.Result.RosterResult));
     }
 }

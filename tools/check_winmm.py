@@ -1,19 +1,29 @@
-"""Checks a built winmm.dll proxy against the System32 winmm.dll.
+"""Check a built winmm.dll proxy against the System32 winmm.dll.
 
-Usage: python tools/check_winmm.py build/winmm.dll
-Prints "OK <n> exports" and exits 0, or prints what is wrong and exits 1.
+The proxy must export the same names as the real DLL, with no forwarders, and must include the three timer calls the game imports.
+Run `python tools/check_winmm.py build/winmm.dll`. It prints "OK <n> exports" and exits 0, or prints what is wrong and exits 1.
 """
+
 import os
 import sys
 
 import pefile
 
+# The only winmm calls the game imports. DDLib loads on the first one.
 TIMERS = {"timeBeginPeriod", "timeEndPeriod", "timeGetTime"}
+
 USAGE = "usage: python tools/check_winmm.py build/winmm.dll"
 
 
-def exports(path):
-    """Returns {name: forwarder or None} for a DLL's named exports."""
+def exports(path: str) -> dict[str, str | None]:
+    """Read a DLL's named exports.
+
+    Args:
+        path: The DLL file.
+
+    Returns:
+        Export name to its forwarder string, or None when the DLL implements it.
+    """
     pe = pefile.PE(path, fast_load=True)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_EXPORT"]])
     out = {}
