@@ -31,6 +31,16 @@ public static class Addresses
     /// <summary>RVA of the `_Rules` object. It is the object itself, not a pointer to it. The game fills it when a campaign loads.</summary>
     public const int RulesRva = 0x2add250;
 
+    /// <summary>RVA of `Roster::System::GetRosterLimitMax`. It returns the hamlet's roster cap as a `uint`.</summary>
+    public const int RosterMaxRva = 0x58b2e0;
+
+    /// <summary>First 0x20 bytes of `GetRosterLimitMax`, up to the load of the roster object.</summary>
+    public static ReadOnlySpan<byte> RosterMaxBytes =>
+    [
+        0x48, 0x89, 0x5C, 0x24, 0x08, 0x48, 0x89, 0x74, 0x24, 0x10, 0x57, 0x48, 0x83, 0xEC, 0x30, 0xE8, 0x2C, 0xB2, 0xFC, 0xFF, 0x8B, 0x15, 0xA6, 0x8C,
+        0x5D, 0x02, 0x4C, 0x8B, 0x80, 0xF8, 0x11, 0x00,
+    ];
+
     /// <summary>RVA of the global pointer to `Inventory::SystemClass`. The system starts with a `std::vector` of item class pointers.</summary>
     public const int InventorySystemRva = 0x118e0f8;
 

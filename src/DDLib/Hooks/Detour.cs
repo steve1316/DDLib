@@ -69,6 +69,20 @@ public static unsafe class Detour
         return stolen;
     }
 
+    /// <summary>Reads a hook's trampoline, spinning until it is set. The jump is written just before the trampoline is stored, so a detour may run first.</summary>
+    /// <param name="orig">The field `Install`'s result is stored in.</param>
+    /// <returns>The trampoline.</returns>
+    public static nint WaitForOriginal(ref nint orig)
+    {
+        var p = Volatile.Read(ref orig);
+        while (p == 0)
+        {
+            Thread.SpinWait(20);
+            p = Volatile.Read(ref orig);
+        }
+        return p;
+    }
+
     /// <summary>Hooks a function. Nothing changes unless every check passes.</summary>
     /// <param name="target">Function to hook.</param>
     /// <param name="expected">Bytes the function must start with.</param>
