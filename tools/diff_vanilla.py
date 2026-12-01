@@ -1,30 +1,33 @@
-"""Compares a DDLib dump (from game_rules or game_items) with the game's own data files.
+"""Compare a DDLib dump from `game_rules` or `game_items` with the game's own data files.
 
-Usage:
-    python tools/diff_vanilla.py rules build/mcp/rules.json [--mode new_game_plus] [--expect key=value ...]
-    python tools/diff_vanilla.py items build/mcp/items.json [--expect provision/=24 ...]
-
-Rules are compared with every scalar leaf of shared/rules.json and the partial shared/*.rules.json files, by leaf name. Bools count as 0 or 1 and floats match within 1e-5.
-If a leaf name appears more than once, any of its values counts as a match. --mode lays modes/<mode>/shared/rules.json on top.
-Items are compared with every base_stack_limit in inventory/*.items.darkest and the DLC inventory folders. mode.* files win over base.*.
---expect replaces the vanilla value for one key, for values a test mod changed on purpose.
-Exits 1 on any value mismatch. Keys found on only one side are listed but do not fail.
+Rules are matched by leaf name against `shared/rules.json` and the partial `*.rules.json` files, and items against every
+`base_stack_limit` in the inventory files. Only a value that differs fails the run. Keys found on one side only are listed.
+Run `python tools/diff_vanilla.py rules build/mcp/rules.json`, adding `--mode` or `--expect key=value` when needed.
 """
 
 import argparse
-import glob
 import json
 import os
 import re
 import sys
+from pathlib import Path
 
-GAME = os.environ.get("DDLIB_GAME_DIR", r"F:\SteamLibrary\steamapps\common\DarkestDungeon")
+GAME = Path(os.environ.get("DDLIB_GAME_DIR", r"F:\SteamLibrary\steamapps\common\DarkestDungeon"))
+
+# Floats in the dump are 32-bit, so they only match the files' doubles to about this much.
 TOLERANCE = 1e-5
+
+# One item in a `.items.darkest` file, captured as type, id and base stack limit.
 ITEM_RE = re.compile(r'\.type\s+"([^"]*)"\s+\.id\s+"([^"]*)".*?\.base_stack_limit\s+(-?\d+)')
 
 
-def leaves(node, out):
-    """Adds every scalar leaf of a JSON tree to out, as leaf name -> list of numbers."""
+def leaves(node: object, out: dict[str, list[float]]):
+    """Add every number in a JSON tree to `out`, keyed by its leaf name.
+
+    Args:
+        node: A parsed JSON value. Bools count as 0 or 1.
+        out: Leaf name to every value seen under that name. A name can appear more than once.
+    """
     if isinstance(node, dict):
         for key, value in node.items():
             if isinstance(value, (dict, list)):
@@ -38,37 +41,53 @@ def leaves(node, out):
             leaves(value, out)
 
 
-def vanilla_rules(mode):
-    """Reads the rules leaves: shared/rules.json, then each partial shared/*.rules.json (DLC ones too), then the mode's rules on top."""
-    paths = [os.path.join(GAME, "shared", "rules.json")]
-    paths += sorted(glob.glob(os.path.join(GAME, "shared", "*.rules.json")) + glob.glob(os.path.join(GAME, "dlc", "*", "shared", "*.rules.json")))
+def vanilla_rules(mode: str | None) -> dict[str, list[float]]:
+    """Read the game's rule values, with each layer replacing the leaves it sets.
+
+    Args:
+        mode: A folder under `modes/`, like `new_game_plus`, whose rules go on top. None for the base game.
+
+    Returns:
+        Leaf name to the values the files give it.
+    """
+    paths = [GAME / "shared" / "rules.json"]
+    paths += sorted([*GAME.glob("shared/*.rules.json"), *GAME.glob("dlc/*/shared/*.rules.json")])
     if mode:
-        paths.append(os.path.join(GAME, "modes", mode, "shared", "rules.json"))
+        paths.append(GAME / "modes" / mode / "shared" / "rules.json")
     out = {}
     for path in paths:
         layer = {}
-        with open(path, encoding="utf-8") as f:
-            leaves(json.load(f), layer)
+        leaves(json.loads(path.read_text(encoding="utf-8")), layer)
         out.update(layer)
     return out
 
 
-def vanilla_items():
-    """Reads every item's base stack limit, keyed type/id. Files named mode.* are read last so they win."""
-    files = glob.glob(os.path.join(GAME, "inventory", "*.items.darkest")) + glob.glob(os.path.join(GAME, "dlc", "*", "inventory", "*.items.darkest"))
-    files.sort(key=lambda p: (os.path.basename(p).startswith("mode."), p))
+def vanilla_items() -> dict[str, list[float]]:
+    """Read every item's base stack limit from the base game and DLC inventory files.
+
+    Returns:
+        `type/id` to a one-item list with the limit. Files named `mode.*` are read last, so they win.
+    """
+    paths = [*GAME.glob("inventory/*.items.darkest"), *GAME.glob("dlc/*/inventory/*.items.darkest")]
+    paths.sort(key=lambda p: (p.name.startswith("mode."), str(p)))
     out = {}
-    for path in files:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                m = ITEM_RE.search(line)
-                if m:
-                    out[f"{m.group(1)}/{m.group(2)}"] = [float(m.group(3))]
+    for path in paths:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            m = ITEM_RE.search(line)
+            if m:
+                out[f"{m.group(1)}/{m.group(2)}"] = [float(m.group(3))]
     return out
 
 
-def parse_expect(items):
-    """Turns key=value strings into a dict of floats."""
+def parse_expect(items: list[str]) -> dict[str, float]:
+    """Parse the `--expect` values. Exits with a message on a bad one.
+
+    Args:
+        items: `key=value` strings for values a test mod changed on purpose.
+
+    Returns:
+        Key to the expected value.
+    """
     out = {}
     for item in items:
         key, _, value = item.rpartition("=")
@@ -78,32 +97,33 @@ def parse_expect(items):
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser(description="Diff a DDLib dump against the game's data files.")
-    ap.add_argument("kind", choices=["rules", "items"])
-    ap.add_argument("dump")
-    ap.add_argument("--mode", help="campaign mode folder under modes/, like new_game_plus or radiant")
-    ap.add_argument("--expect", action="append", default=[], help="key=value a mod changed on purpose")
-    args = ap.parse_args()
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Compare a DDLib dump with the game's own data files.")
+    parser.add_argument("kind", choices=["rules", "items"])
+    parser.add_argument("dump", type=Path)
+    parser.add_argument("--mode", help="campaign mode folder under modes/, like new_game_plus or radiant")
+    parser.add_argument("--expect", action="append", default=[], help="key=value a mod changed on purpose")
+    args = parser.parse_args()
 
-    with open(args.dump, encoding="utf-8") as f:
-        dump = json.load(f)
+    dump = json.loads(args.dump.read_text(encoding="utf-8"))
     vanilla = vanilla_rules(args.mode) if args.kind == "rules" else vanilla_items()
     expect = parse_expect(args.expect)
     for key, value in expect.items():
         vanilla[key] = [value]
 
+    # A leaf name can appear more than once in the files, so any of its values counts as a match.
     bad = []
     for key, got in sorted(dump.items()):
         want = vanilla.get(key)
         if want is not None and not any(abs(got - w) <= TOLERANCE for w in want):
             bad.append(f"  {key}: game {got}, files {' or '.join(str(w) for w in want)}")
     exe_only = sorted(k for k in dump if k not in vanilla)
-    files_only = sorted(k for k in vanilla if k not in dump and args.kind == "items")
+    files_only = sorted(k for k in vanilla if k not in dump) if args.kind == "items" else []
+    missing = sorted(k for k in expect if k not in dump)
 
     matched = len(dump) - len(bad) - len(exe_only)
-    print(f"{args.kind}: {matched} match, {len(bad)} differ, {len(exe_only)} only in the game", end="")
-    print(f", {len(files_only)} only in the files" if args.kind == "items" else "")
+    summary = f"{args.kind}: {matched} match, {len(bad)} differ, {len(exe_only)} only in the game"
+    print(summary + (f", {len(files_only)} only in the files" if args.kind == "items" else ""))
     if bad:
         print("differ:")
         print("\n".join(bad))
@@ -111,11 +131,6 @@ def main():
         print("only in the game: " + ", ".join(exe_only))
     if files_only:
         print("only in the files: " + ", ".join(files_only))
-    missing = sorted(k for k in expect if k not in dump)
     if missing:
         print("expected but not in the dump: " + ", ".join(missing))
-    return 1 if bad or missing else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(1 if bad or missing else 0)

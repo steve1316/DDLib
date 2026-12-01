@@ -1,99 +1,152 @@
-"""Generates DDLib's rule table from the game's rules loader.
+"""Generate DDLib's rule table from the game's rules loader.
 
-It walks the loader in order. The last rule key loaded with `lea` owns the next store into `_Rules`.
-The table goes between the `// <gen:rules>` markers in src/DDLib/Game/Addresses.cs.
-
-Usage: python tools/gen_rules.py [--check]
---check exits 1 if the file would change, and writes nothing.
+The loader is walked in order, and the last rule key it loads with `lea` owns the next store into `_Rules`. The table is written
+between the `// <gen:rules>` markers in `src/DDLib/Game/Addresses.cs`. Run `python tools/gen_rules.py`, or add `--check` to only
+report whether the file would change.
 """
-import os, re, sys
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "spike", "re"))
-from relib import *  # noqa: E402,F403
+import argparse
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import NamedTuple
 
+import capstone
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "spike" / "re"))
+from relib import BASE, DATA, func_of, md, read  # noqa: E402
+
+TARGET = REPO_ROOT / "src" / "DDLib" / "Game" / "Addresses.cs"
+
+# RVA of the game's rules loader.
 LOADER = 0x4F3F00
+
+# RVA of the `_Rules` object, and how many bytes past it a store still counts as a rule.
 RULES = 0x2ADD250
 SPAN = 0x900
-TARGET = os.path.join(ROOT, "src", "DDLib", "Game", "Addresses.cs")
+
+# A rule key is a plain identifier. Other strings the loader loads are not keys.
 KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Store instruction to the C# `RuleType` name. Any other store into `_Rules` is printed and ignored.
 TYPES = {"movss": "Float", "mov": "Int", "sete": "Bool"}
 
+# The generated block, markers included.
+MARKERS = re.compile(r"    // <gen:rules>.*?// </gen:rules>", re.S)
 
-def cstr(rva):
-    """The ASCII string at rva, or None."""
-    b = read(rva, 96)
-    z = b.find(b"\0")
+
+class RuleRow(NamedTuple):
+    """One rule store found in the loader."""
+
+    # The JSON key, like `time_scale_combat`.
+    key: str
+    # `Float`, `Int` or `Bool`, from `TYPES`.
+    kind: str
+    # Offset of the value inside `_Rules`.
+    offset: int
+    # RVA of the store instruction.
+    rva: int
+    # The store instruction's bytes, which DDLib checks before it trusts the offset.
+    code: bytes
+
+
+def read_key(rva: int) -> str | None:
+    """Read a rule key from the game image.
+
+    Args:
+        rva: Where the string starts, from a `lea` in the loader.
+
+    Returns:
+        The string, or None when it is not ASCII or not a plain identifier.
+    """
+    raw = read(rva, 96)
     try:
-        s = b[:z].decode("ascii")
+        text = raw[: raw.find(b"\0")].decode("ascii")
     except UnicodeDecodeError:
         return None
-    return s if KEY.match(s) else None
+    return text if KEY.match(text) else None
 
 
-def entries():
-    """(kept, skipped) for the loader. Kept rows are (key, type, offset, store rva, bytes)."""
-    s, e = func_of(LOADER)
-    kept, skipped, key = [], [], None
-    for ins in md.disasm(read(s, e - s), BASE + s):
+def entries() -> tuple[list[RuleRow], list[str]]:
+    """Walk the rules loader and pair each rule key with the store that follows it.
+
+    Returns:
+        The rows found, and the keys that had no store of their own.
+    """
+    start, end = func_of(LOADER)
+    rows, skipped, key = [], [], None
+    for ins in md.disasm(read(start, end - start), BASE + start):
         for op in ins.operands:
             if op.type != capstone.x86.X86_OP_MEM or op.mem.base != capstone.x86.X86_REG_RIP:
                 continue
-            t = ins.address + ins.size + op.mem.disp - BASE
-            if ins.mnemonic == "lea" and t < DATA:
-                k = cstr(t)
-                if k and k != key:
+            target = ins.address + ins.size + op.mem.disp - BASE
+            if ins.mnemonic == "lea" and target < DATA:
+                name = read_key(target)
+                if name and name != key:
                     if key:
                         skipped.append(key)
-                    key = k
-            elif RULES <= t < RULES + SPAN and ins.operands[0].type == capstone.x86.X86_OP_MEM and key:
+                    key = name
+            elif RULES <= target < RULES + SPAN and ins.operands[0].type == capstone.x86.X86_OP_MEM and key:
                 kind = TYPES.get(ins.mnemonic)
+                # A `mov` is only an int rule when it stores 4 bytes.
                 if kind == "Int" and ins.operands[0].size != 4:
                     kind = None
                 if kind is None:
-                    print("ignored %s %s %s for %s" % (hex(ins.address - BASE), ins.mnemonic, ins.op_str, key))
+                    print(f"ignored {hex(ins.address - BASE)} {ins.mnemonic} {ins.op_str} for {key}")
                     continue
-                kept.append((key, kind, t - RULES, ins.address - BASE, bytes(ins.bytes)))
+                rows.append(RuleRow(key, kind, target - RULES, ins.address - BASE, bytes(ins.bytes)))
                 key = None
     if key:
         skipped.append(key)
-    return kept, skipped
+    return rows, skipped
 
 
-def render(kept):
-    """The C# text that goes between the markers."""
+def render(rows: list[RuleRow]) -> str:
+    """Build the C# block that replaces the old one, markers included.
+
+    Args:
+        rows: The rows from `entries`.
+
+    Returns:
+        The block, with the rows sorted by key.
+    """
     lines = [
         "    // <gen:rules>",
         "    /// <summary>Every rule the loader stores into `_Rules`, sorted by key. Generated by `tools/gen_rules.py`, so never edit it by hand.</summary>",
         "    public static IReadOnlyList<RuleEntry> RuleTable { get; } =",
         "    [",
     ]
-    for key, kind, off, rva, b in sorted(kept):
-        lines.append('        new("%s", RuleType.%s, 0x%x, 0x%x, [%s]),' % (key, kind, off, rva, ", ".join("0x%02X" % x for x in b)))
+    for row in sorted(rows):
+        code = ", ".join(f"0x{b:02X}" for b in row.code)
+        lines.append(f'        new("{row.key}", RuleType.{row.kind}, 0x{row.offset:x}, 0x{row.rva:x}, [{code}]),')
     lines += ["    ];", "    // </gen:rules>"]
     return "\n".join(lines)
 
 
-def main():
-    kept, skipped = entries()
-    dup_keys = {k for k, *_ in kept if sum(1 for x in kept if x[0] == k) > 1}
-    dup_offs = {o for _, _, o, *_ in kept if sum(1 for x in kept if x[2] == o) > 1}
-    if dup_keys or dup_offs:
-        print("duplicate keys %s, duplicate offsets %s" % (sorted(dup_keys), sorted(hex(o) for o in dup_offs)))
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Generate DDLib's rule table from the game's rules loader.")
+    parser.add_argument("--check", action="store_true", help="exit 1 if the file would change, and write nothing")
+    args = parser.parse_args()
+
+    rows, skipped = entries()
+    dup_keys = sorted(k for k, n in Counter(r.key for r in rows).items() if n > 1)
+    dup_offsets = sorted(hex(o) for o, n in Counter(r.offset for r in rows).items() if n > 1)
+    if dup_keys or dup_offsets:
+        print(f"duplicate keys {dup_keys}, duplicate offsets {dup_offsets}")
         sys.exit(2)
-    text = open(TARGET, encoding="utf-8").read()
-    new = re.sub(r"    // <gen:rules>.*?// </gen:rules>", lambda _: render(kept), text, flags=re.S)
-    if new == text and "// <gen:rules>" not in text:
-        print("markers not found in " + TARGET)
+
+    text = TARGET.read_text(encoding="utf-8")
+    if not MARKERS.search(text):
+        print(f"markers not found in {TARGET}")
         sys.exit(2)
-    counts = {t: sum(1 for x in kept if x[1] == t) for t in TYPES.values()}
-    print("kept %d %s, skipped %d: %s" % (len(kept), counts, len(skipped), ", ".join(skipped)))
-    if "--check" in sys.argv:
+    new = MARKERS.sub(lambda _: render(rows), text)
+
+    counts = {kind: sum(r.kind == kind for r in rows) for kind in TYPES.values()}
+    print(f"kept {len(rows)} {counts}, skipped {len(skipped)}: {', '.join(skipped)}")
+    if args.check:
         sys.exit(0 if new == text else 1)
     if new != text:
-        open(TARGET, "w", encoding="utf-8", newline="\n").write(new)
-        print("wrote " + TARGET)
-
-
-if __name__ == "__main__":
-    main()
+        TARGET.write_text(new, encoding="utf-8", newline="\n")
+        print(f"wrote {TARGET}")
