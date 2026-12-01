@@ -20,4 +20,9 @@
     <ProjectReference Include="..\..\src\DDLib\DDLib.csproj" />
   </ItemGroup>
 
+  <!-- The mod SDK is one source file that mods include, so the tests include it too. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\DDLib.Sdk\DDLibSdk.cs" Link="Sdk\DDLibSdk.cs" />
+  </ItemGroup>
+
 </Project>
