@@ -18,9 +18,10 @@
     <PackageReference Include="Iced" Version="1.21.0" />
   </ItemGroup>
 
-  <!-- Event ids, app states and the event record come from the SDK, so DDLib and mods share one definition. -->
+  <!-- Event ids, app states and the event record come from the SDK, so DDLib and mods share one definition. The dev protocol is shared with the MCP server. -->
   <ItemGroup>
     <ProjectReference Include="..\DDLib.Sdk\DDLib.Sdk.csproj" />
+    <ProjectReference Include="..\DDLib.DevProtocol\DDLib.DevProtocol.csproj" />
     <Using Include="DDLib.Sdk" />
   </ItemGroup>
 
