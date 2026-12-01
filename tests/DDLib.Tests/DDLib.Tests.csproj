@@ -19,6 +19,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\DDLib\DDLib.csproj" />
     <ProjectReference Include="..\..\src\DDLib.Sdk\DDLib.Sdk.csproj" />
+    <ProjectReference Include="..\..\src\DDLib.DevProtocol\DDLib.DevProtocol.csproj" />
     <Using Include="DDLib.Sdk" />
   </ItemGroup>
 
