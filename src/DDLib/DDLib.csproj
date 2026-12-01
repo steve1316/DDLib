@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- ddlib.dll. The winmm proxy loads it. Publish with -r win-x64. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>ddlib</AssemblyName>
+    <RootNamespace>DDLib</RootNamespace>
+    <PublishAot>true</PublishAot>
+    <NativeLib>Shared</NativeLib>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Iced" Version="1.21.0" />
+  </ItemGroup>
+
+  <!-- Event ids, app states and the event record come from the SDK, so DDLib and mods share one definition. -->
+  <ItemGroup>
+    <ProjectReference Include="..\DDLib.Sdk\DDLib.Sdk.csproj" />
+    <Using Include="DDLib.Sdk" />
+  </ItemGroup>
+
+</Project>
