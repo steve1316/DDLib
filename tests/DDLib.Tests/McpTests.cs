@@ -12,6 +12,9 @@ internal sealed class FakeHost : IGameHost
     /// <summary>What `state` answers with.</summary>
     public DevResult StateResult { get; set; } = new(State: "FeFlowUpdate", InCampaign: false);
 
+    /// <summary>Answers for other commands, by command name.</summary>
+    public Dictionary<string, DevResult> Answers { get; } = [];
+
     /// <summary>The requests sent so far.</summary>
     public List<DevRequest> Sent { get; } = [];
 
@@ -29,7 +32,7 @@ internal sealed class FakeHost : IGameHost
         {
             "state" => StateResult,
             "screenshot" => new DevResult(Width: 1280, Height: 720, Path: "C:/none.png"),
-            _ => null,
+            _ => Answers.GetValueOrDefault(req.Cmd),
         };
         return Task.FromResult(new DevResponse(req.Id, true, null, result));
     }
@@ -178,5 +181,36 @@ public sealed class McpTests
         var click = host.Sent.Single(r => r.Cmd == "click");
         Assert.Equal((1280, 1260), (click.X, click.Y));
         Assert.Equal("left", click.Button);
+    }
+
+    /// <summary>`game_rules` shows the keys that match the filter and saves every rule to `rules.json`.</summary>
+    [Fact]
+    public async Task Rules_SavesFile()
+    {
+        var dir = Directory.CreateTempSubdirectory("ddlib_mcp_").FullName;
+        var host = new FakeHost();
+        host.Answers["rules"] = new DevResult(Values: new() { ["a_rule"] = 1, ["b_rule"] = 2.5 });
+
+        var text = await new GameTools(host, dir).Rules("b_");
+
+        Assert.Contains("b_rule = 2.5", text);
+        Assert.DoesNotContain("a_rule", text);
+        var json = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(dir, "rules.json"))).RootElement;
+        Assert.Equal(1, json.GetProperty("a_rule").GetDouble());
+        Assert.Equal(2.5, json.GetProperty("b_rule").GetDouble());
+        Assert.Contains(Path.Combine(dir, "rules.json"), text);
+    }
+
+    /// <summary>`game_rule` passes the value and the reset flag through.</summary>
+    [Fact]
+    public async Task Rule_PassesValueAndReset()
+    {
+        var host = new FakeHost();
+        var tools = new GameTools(host);
+
+        await tools.Rule("time_scale_combat", 2);
+        await tools.Rule("time_scale_combat", reset: true);
+
+        Assert.Equal([(2.0, (bool?)null), (null, true)], host.Sent.Select(r => (r.Value, r.Reset)));
     }
 }

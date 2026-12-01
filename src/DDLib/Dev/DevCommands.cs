@@ -37,10 +37,57 @@ public interface IGameControl
     /// <param name="text">The text.</param>
     void Text(string text);
 
+    /// <summary>Every rule key DDLib can read, sorted.</summary>
+    IReadOnlyList<string> RuleKeys { get; }
+
+    /// <summary>The roster caps from the last time the game asked, or null while the roster hook is off.</summary>
+    (uint Game, uint Result)? Roster { get; }
+
     /// <summary>Reads a rule.</summary>
     /// <param name="name">Rule name, like `time_scale_combat`.</param>
-    /// <returns>The value, or null for an unknown rule.</returns>
-    float? Rule(string name);
+    /// <param name="value">The value.</param>
+    /// <returns>`Ok`, or why it could not read.</returns>
+    ValueStatus GetRule(string name, out double value);
+
+    /// <summary>Writes a rule as the `dev` mod.</summary>
+    /// <param name="name">Rule name.</param>
+    /// <param name="value">New value.</param>
+    /// <returns>`Ok`, or why nothing was written.</returns>
+    ValueStatus SetRule(string name, double value);
+
+    /// <summary>Puts a rule's game value back.</summary>
+    /// <param name="name">Rule name.</param>
+    /// <returns>`Ok`, or why it could not reset.</returns>
+    ValueStatus ResetRule(string name);
+
+    /// <summary>Reads an item's base stack limit.</summary>
+    /// <param name="type">Item type.</param>
+    /// <param name="id">Item id, or empty.</param>
+    /// <param name="limit">The limit.</param>
+    /// <returns>`Ok`, or why it could not read.</returns>
+    ValueStatus GetItem(string type, string id, out int limit);
+
+    /// <summary>Writes an item's base stack limit as the `dev` mod.</summary>
+    /// <param name="type">Item type.</param>
+    /// <param name="id">Item id, or empty.</param>
+    /// <param name="limit">New limit.</param>
+    /// <returns>`Ok`, or why nothing was written.</returns>
+    ValueStatus SetItem(string type, string id, int limit);
+
+    /// <summary>Puts an item's game limit back.</summary>
+    /// <param name="type">Item type.</param>
+    /// <param name="id">Item id, or empty.</param>
+    /// <returns>`Ok`, or why it could not reset.</returns>
+    ValueStatus ResetItem(string type, string id);
+
+    /// <summary>Lists every stackable item.</summary>
+    /// <returns>Type, id and base stack limit of each.</returns>
+    IReadOnlyList<(string Type, string Id, int Limit)> Items();
+
+    /// <summary>Sets the `dev` mod's roster bonus.</summary>
+    /// <param name="bonus">Slots to add. 0 clears it.</param>
+    /// <returns>`Ok`, or why it was refused.</returns>
+    ValueStatus SetRosterBonus(int bonus);
 }
 
 /// <summary>Checks dev requests and runs them against the game.</summary>
@@ -48,6 +95,32 @@ public static class DevCommands
 {
     /// <summary>Longest text one `text` request may type.</summary>
     private const int MaxText = 200;
+
+    /// <summary>Says why a game value call failed.</summary>
+    /// <param name="status">The status. Not `Ok`.</param>
+    /// <param name="what">The value, like `rule time_scale_combat`.</param>
+    /// <returns>The error text.</returns>
+    private static string Why(ValueStatus status, string what) => status switch
+    {
+        ValueStatus.Unknown => $"unknown {what}",
+        ValueStatus.Off => $"{what} is off on this game build",
+        ValueStatus.NoCampaign => "no campaign loaded",
+        ValueStatus.BadValue => $"bad value for {what}",
+        ValueStatus.WrongThread => "not on the game thread",
+        _ => $"{what} failed: {status}",
+    };
+
+    /// <summary>Reads a whole number from a request value.</summary>
+    /// <param name="value">The value.</param>
+    /// <param name="n">The number.</param>
+    /// <returns>True if the value is a whole number that fits an int.</returns>
+    private static bool Whole(double value, out int n)
+    {
+        n = 0;
+        if (value != Math.Floor(value) || value < int.MinValue || value > int.MaxValue) return false;
+        n = (int)value;
+        return true;
+    }
 
     /// <summary>Runs one request. Call it on the game thread. Bad requests are refused before anything reaches the game.</summary>
     /// <param name="req">The request.</param>
@@ -62,7 +135,8 @@ public static class DevCommands
         {
             case "state":
                 var (fw, fh) = game.FrameSize;
-                return Ok(new DevResult(State: game.State.ToString(), InCampaign: game.InCampaign, Width: fw, Height: fh));
+                var roster = game.Roster;
+                return Ok(new DevResult(State: game.State.ToString(), InCampaign: game.InCampaign, Width: fw, Height: fh, RosterGame: roster?.Game, RosterResult: roster?.Result));
 
             case "screenshot":
                 var path = game.Screenshot(req.Scale ?? 1, out var w, out var h);
@@ -86,9 +160,55 @@ public static class DevCommands
                 return Ok();
 
             case "rule":
+            {
                 if (string.IsNullOrEmpty(req.Name)) return Fail("rule needs a name");
                 if (!game.InCampaign) return Fail("no campaign loaded, rules are not read yet");
-                return game.Rule(req.Name) is { } value ? Ok(new DevResult(Name: req.Name, Value: value)) : Fail($"unknown rule {req.Name}");
+                var what = $"rule {req.Name}";
+                var status = req.Reset == true ? game.ResetRule(req.Name) : req.Value is { } v ? game.SetRule(req.Name, v) : ValueStatus.Ok;
+                var value = 0.0;
+                if (status == ValueStatus.Ok) status = game.GetRule(req.Name, out value);
+                return status == ValueStatus.Ok ? Ok(new DevResult(Name: req.Name, Value: value)) : Fail(Why(status, what));
+            }
+
+            case "rules":
+            {
+                if (!game.InCampaign) return Fail("no campaign loaded, rules are not read yet");
+                var values = new Dictionary<string, double>();
+                foreach (var key in game.RuleKeys)
+                {
+                    if (game.GetRule(key, out var value) == ValueStatus.Ok) values[key] = value;
+                }
+                return Ok(new DevResult(Values: values));
+            }
+
+            case "item":
+            {
+                if (string.IsNullOrEmpty(req.ItemType)) return Fail("item needs a type");
+                var limit = 0;
+                if (req.Value is { } v && !Whole(v, out limit)) return Fail($"item limit must be a whole number, not {v}");
+                if (!game.InCampaign) return Fail("no campaign loaded, items are not read yet");
+                var id = req.ItemId ?? "";
+                var name = $"{req.ItemType}/{id}";
+                var status = req.Reset == true ? game.ResetItem(req.ItemType, id) : req.Value != null ? game.SetItem(req.ItemType, id, limit) : ValueStatus.Ok;
+                if (status == ValueStatus.Ok) status = game.GetItem(req.ItemType, id, out limit);
+                return status == ValueStatus.Ok ? Ok(new DevResult(Name: name, Value: limit)) : Fail(Why(status, $"item {name}"));
+            }
+
+            case "items":
+                if (!game.InCampaign) return Fail("no campaign loaded, items are not read yet");
+                return Ok(new DevResult(Values: game.Items().ToDictionary(i => $"{i.Type}/{i.Id}", i => (double)i.Limit)));
+
+            case "roster":
+            {
+                if (req.Value is { } v)
+                {
+                    if (!Whole(v, out var bonus)) return Fail($"roster bonus must be a whole number, not {v}");
+                    var status = game.SetRosterBonus(bonus);
+                    if (status != ValueStatus.Ok) return Fail(Why(status, "roster"));
+                }
+                var caps = game.Roster;
+                return Ok(new DevResult(RosterGame: caps?.Game, RosterResult: caps?.Result));
+            }
 
             default:
                 return Fail($"unknown command {req.Cmd}");
