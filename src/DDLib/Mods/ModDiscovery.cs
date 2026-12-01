@@ -31,22 +31,39 @@ public static class ModDiscovery
         return [.. found.Where(m => seen.Add(Path.GetFileName(m.DllPath)))];
     }
 
-    /// <summary>Lists `*\ddlib\*.dll` under one folder, sorted by mod folder name.</summary>
+    /// <summary>Lists `*\ddlib\*.dll` under one folder, sorted by mod folder name. A folder that cannot be read is logged and skipped.</summary>
     /// <param name="root">Folder holding mod folders.</param>
     /// <param name="fromWorkshop">Value for `FromWorkshop`.</param>
-    /// <returns>The mods found. None if `root` is missing.</returns>
+    /// <returns>The mods found. None if `root` is missing or cannot be read.</returns>
     private static IEnumerable<ModDll> Scan(string root, bool fromWorkshop)
     {
         if (!Directory.Exists(root)) return [];
-        return Directory.GetDirectories(root)
+        return TryList(root, Directory.GetDirectories)
             .Order(StringComparer.OrdinalIgnoreCase)
             .SelectMany(folder =>
             {
                 var ddlib = Path.Combine(folder, "ddlib");
                 if (!Directory.Exists(ddlib)) return [];
-                return Directory.GetFiles(ddlib, "*.dll")
+                return TryList(ddlib, d => Directory.GetFiles(d, "*.dll"))
                     .Order(StringComparer.OrdinalIgnoreCase)
                     .Select(dll => new ModDll(folder, Path.GetFileNameWithoutExtension(dll), dll, fromWorkshop));
             });
+    }
+
+    /// <summary>Runs a folder listing. If it throws, logs a warning and returns nothing.</summary>
+    /// <param name="dir">The folder to list.</param>
+    /// <param name="list">The listing to run on `dir`.</param>
+    /// <returns>The listing, or none if it failed.</returns>
+    private static string[] TryList(string dir, Func<string, string[]> list)
+    {
+        try
+        {
+            return list(dir);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"skipping unreadable folder {dir}: {ex.Message}");
+            return [];
+        }
     }
 }
