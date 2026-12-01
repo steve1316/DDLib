@@ -24,10 +24,9 @@ def exports(path):
     return out
 
 
-def main():
+if __name__ == "__main__":
     if len(sys.argv) != 2:
-        print(USAGE)
-        return 1
+        sys.exit(USAGE)
     ours = exports(sys.argv[1])
     real = exports(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "winmm.dll"))
     problems = []
@@ -45,10 +44,5 @@ def main():
     if problems:
         for p in problems:
             print("FAIL " + p)
-        return 1
+        sys.exit(1)
     print(f"OK {len(ours)} exports")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
