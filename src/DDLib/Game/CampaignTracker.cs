@@ -1,24 +1,5 @@
 namespace DDLib.Game;
 
-/// <summary>Event ids. These numbers are part of the mod ABI, so never change them.</summary>
-public enum GameEventId
-{
-    /// <summary>The app state changed.</summary>
-    StateChanged = 1,
-
-    /// <summary>A campaign is open and the player is in it.</summary>
-    CampaignOpened = 2,
-
-    /// <summary>The campaign was closed.</summary>
-    CampaignClosed = 3,
-}
-
-/// <summary>One game event.</summary>
-/// <param name="Id">What happened.</param>
-/// <param name="From">State before the change.</param>
-/// <param name="To">State after the change.</param>
-public readonly record struct GameEvent(GameEventId Id, AppState From, AppState To);
-
 /// <summary>Turns app state changes into campaign open and close events. Each open and each close fires once.</summary>
 public sealed class CampaignTracker
 {

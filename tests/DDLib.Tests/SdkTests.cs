@@ -1,7 +1,5 @@
 using DDLib.Mods;
-using DDLib.Sdk;
 using Xunit;
-using G = DDLib.Game;
 
 namespace DDLib.Tests;
 
@@ -42,7 +40,7 @@ public sealed unsafe class SdkTests : IDisposable
         GameEvent? got = null;
         Assert.True(DDLibMod.On(GameEventId.StateChanged, e => got = e));
 
-        bus.Raise(new G.GameEvent(G.GameEventId.StateChanged, G.AppState.LoadCampaign, G.AppState.TownVisitStart));
+        bus.Raise(new GameEvent(GameEventId.StateChanged, AppState.LoadCampaign, AppState.TownVisitStart));
 
         Assert.Equal(new GameEvent(GameEventId.StateChanged, AppState.LoadCampaign, AppState.TownVisitStart), got);
     }
@@ -55,7 +53,7 @@ public sealed unsafe class SdkTests : IDisposable
         Assert.True(DDLibMod.Init((nint)HostApi.Create(bus, () => 0), ModRegistry.Add("sdkmod")));
         Assert.True(DDLibMod.On(GameEventId.StateChanged, _ => throw new InvalidOperationException("sdkboom")));
 
-        bus.Raise(new G.GameEvent(G.GameEventId.StateChanged, G.AppState.None, G.AppState.LoadCampaign));
+        bus.Raise(new GameEvent(GameEventId.StateChanged, AppState.None, AppState.LoadCampaign));
 
         Assert.Contains("[sdkmod] ERROR", _log.Text);
         Assert.Contains("sdkboom", _log.Text);
